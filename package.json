@@ -1,0 +1,19 @@
+{
+  "name": "glowworm",
+  "private": true,
+  "packageManager": "pnpm@9.12.3",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter @glow/web --filter @glow/api dev",
+    "build": "pnpm -r build",
+    "collect": "node --env-file-if-exists=.env scripts/collect.cjs",
+    "test": "python -m unittest discover -s apps/collector && pnpm --filter @glow/api test",
+    "test:ui": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "prettier": "^3.5.0"
+  }
+}

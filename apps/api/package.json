@@ -1,0 +1,33 @@
+{
+  "name": "@glow/api",
+  "private": true,
+  "scripts": {
+    "dev": "tsc-watch --onSuccess \"node dist/main.js\"",
+    "build": "tsc",
+    "start": "node dist/main.js",
+    "test": "pnpm build && node --test test/*.test.cjs"
+  },
+  "dependencies": {
+    "@glow/shared": "workspace:*",
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "@nestjs/throttler": "^6.4.0",
+    "dotenv": "^17.2.0",
+    "express": "^5.1.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.0",
+    "saxes": "^6.0.0",
+    "yauzl": "^3.2.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/multer": "^2.0.0",
+    "@types/node": "^22.0.0",
+    "@types/yauzl": "^2.10.0",
+    "tsc-watch": "^7.1.0",
+    "typescript": "~5.9.0",
+    "yazl": "^3.3.0"
+  }
+}

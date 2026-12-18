@@ -1,0 +1,13 @@
+[Unit]
+Description=Collect Glowworm comments
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=glowworm
+WorkingDirectory=/opt/glowworm
+EnvironmentFile=-/opt/glowworm/.env
+ExecStart=/usr/bin/python3 apps/collector/collect.py
+NoNewPrivileges=true
+PrivateTmp=true

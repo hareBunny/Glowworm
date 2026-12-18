@@ -1,0 +1,16 @@
+[Unit]
+Description=Glowworm website
+After=network.target
+
+[Service]
+User=glowworm
+WorkingDirectory=/opt/glowworm
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node apps/api/dist/main.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
