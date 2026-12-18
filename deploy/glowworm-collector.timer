@@ -1,8 +1,8 @@
 [Unit]
-Description=Refresh Glowworm every morning
+Description=Refresh Glowworm rankings every 15 minutes
 
 [Timer]
-OnCalendar=*-*-* 08:00:00 Asia/Shanghai
+OnCalendar=*-*-* *:00/15:00 Asia/Shanghai
 Persistent=true
 
 [Install]

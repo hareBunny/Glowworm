@@ -1,16 +1,15 @@
 export type Platform = "toutiao" | "jin10" | "weibo" | "zhihu";
-export interface CommentItem {
+export interface Topic {
   title: string;
-  comment: string;
-  likes: number;
+  heat?: string;
   url?: string;
 }
 export interface Board {
-  items: CommentItem[];
+  items: Topic[];
   updatedAt: string | null;
-  sample: boolean;
+  provider: "NewsNow" | "toutiao" | "jin10" | "custom" | null;
 }
 export type Boards = Record<Platform, Board>;
 export type Message = { role: "user" | "assistant"; content: string };
 export type ChatMode = "local" | "ai";
-export type Conversion = "md" | "txt";
+export type Conversion = "md" | "txt" | "pdf" | "docx";

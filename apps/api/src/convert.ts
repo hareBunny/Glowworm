@@ -29,7 +29,7 @@ function documentXml(buffer: Buffer): Promise<string> {
   });
 }
 
-export async function convert(buffer: Buffer, format: Conversion) {
+export async function convert(buffer: Buffer, format: Extract<Conversion,"txt"|"md">) {
   try {
     const parser = new SaxesParser({ xmlns: true });
     const lines: string[] = [];

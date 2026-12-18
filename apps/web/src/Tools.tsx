@@ -3,6 +3,8 @@ import {
   Braces,
   Clock3,
   Download,
+  LoaderCircle,
+  ArrowRight,
   FileText,
   LayoutGrid,
   LetterText,
@@ -56,7 +58,7 @@ export function Modal({
   );
 }
 
-export async function request(path: string, init?: RequestInit) {
+async function fetchResponse(path: string, init?: RequestInit) {
   const response = await fetch("/api/" + path, {
     signal: AbortSignal.timeout(35000),
     ...init,
@@ -71,27 +73,45 @@ export async function request(path: string, init?: RequestInit) {
           : err?.message || "站点连接失败",
     );
   }
-  return response.json();
+  return response;
+}
+export async function request(path:string,init?:RequestInit){
+  return (await fetchResponse(path,init)).json()
 }
 
 function Word() {
   const [file, choose] = useState<File>();
-  const [format, setFormat] = useState<Conversion>("md");
+  const [format, setFormat] = useState<Conversion>("pdf");
   const [status, setStatus] = useState("");
   const [busy, working] = useState(false);
+  const pdf=format==="docx"
+  function selectFile(next?:File){
+    if(!next)return
+    choose(undefined)
+    if(!/\.(docx|pdf)$/i.test(next.name))return setStatus("请选择 .docx 或 .pdf 文件")
+    if(next.size>5242880)return setStatus("文档不能超过 5 MB")
+    choose(next)
+    setFormat(/\.pdf$/i.test(next.name)?"docx":pdf?"pdf":format)
+    setStatus("")
+  }
+  function switchTo(next:Conversion){
+    if(pdf!==(next==="docx"))choose(undefined)
+    setStatus("")
+    setFormat(next)
+  }
   async function download() {
     if (!file) return;
     working(true);
+    setStatus("")
     try {
       const body = new FormData();
       body.append("file", file);
       body.append("format", format);
-      const { text } = await request("tools/word", { method: "POST", body });
+      const response=await fetchResponse("tools/word",{method:"POST",body,signal:AbortSignal.timeout(100000)})
+      const blob=format==="docx"||format==="pdf"?await response.blob():new Blob([(await response.json()).text],{type:"text/plain;charset=utf-8"})
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(
-        new Blob([text], { type: "text/plain;charset=utf-8" }),
-      );
-      a.download = file.name.replace(/\.docx$/i, "") + "." + format;
+      a.href = URL.createObjectURL(blob);
+      a.download = file.name.replace(/\.(docx|pdf)$/i, "") + "." + format;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       setStatus("转换成功");
@@ -103,34 +123,41 @@ function Word() {
   }
   return (
     <>
-      <label className="upload">
-        <Upload />
-        {file?.name || "选择 Word 文档"}
-        <small>.docx · 最大 5 MB</small>
+      <div className="formats">
+        <button aria-pressed={!pdf} disabled={busy} onClick={()=>switchTo("pdf")}>Word <ArrowRight/> PDF</button>
+        <button aria-pressed={pdf} disabled={busy} onClick={()=>switchTo("docx")}>PDF <ArrowRight/> Word</button>
+      </div>
+      <label className="upload wordDrop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!busy)selectFile(e.dataTransfer.files[0])}}>
+        {file?<FileText/>:<Upload />}
+        {file?.name || "点击选择或拖入文档"}
+        <small>{file?(file.size/1024).toFixed(1)+" KB":pdf?"文字版 PDF · 最多 100 页 · 5 MB":"Word (.docx) · 最大 5 MB"}</small>
         <input
-          aria-label="选择 Word 文档"
+          aria-label="选择文档"
           type="file"
-          accept=".docx"
+          accept=".docx,.pdf"
           disabled={busy}
           onChange={(e) => {
-            choose(e.target.files?.[0]);
-            setStatus("");
+            selectFile(e.target.files?.[0]);
+            e.target.value=""
           }}
         />
       </label>
       <select
         aria-label="输出格式"
         value={format}
-        onChange={(e) => setFormat(e.target.value as Conversion)}
-        disabled={busy}
+        onChange={(e) => switchTo(e.target.value as Conversion)}
+        disabled={busy||pdf}
       >
-        <option value="md">Markdown (.md)</option>
-        <option value="txt">纯文本 (.txt)</option>
+        {pdf?<option value="docx">Word (.docx)</option>:<>
+          <option value="pdf">PDF (.pdf)</option>
+          <option value="md">Markdown (.md)</option>
+          <option value="txt">纯文本 (.txt)</option>
+        </>}
       </select>
-      <span role="status">{status}</span>
+      {status&&<span role="status">{status}</span>}
       <button className="primary" onClick={download} disabled={!file || busy}>
-        <Download />
-        {busy ? "转换中" : "转换并下载"}
+        {busy?<LoaderCircle className="spin"/>:<Download />}
+        {busy ? "转换中…" : "转换并下载"}
       </button>
     </>
   );

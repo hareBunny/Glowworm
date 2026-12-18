@@ -11,16 +11,16 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-浏览器打开 http://localhost:5173 。Vite 将 `/api` 代理到本机 3000 端口。首次运行无需配置密钥。可用「微博热评」「如何转换 Word」验证本地查询。
+浏览器打开 http://localhost:5173 。Vite 将 `/api` 代理到本机 3000 端口。首次运行无需配置密钥。可用「微博热搜」「如何转换 Word」验证本地查询。
 
-| 目录            | 职责                                        |
-| --------------- | ------------------------------------------- |
-| apps/web        | React、Vite、Motion、聊天记录和浏览器工具   |
-| apps/api        | NestJS、聊天接口、热评读取和 DOCX 转换      |
-| apps/collector  | Python 定时采集、去重、按点赞数选取前 10 条 |
-| packages/shared | 前后端共用 TypeScript 类型                  |
-| deploy          | Linux systemd 和 Cloudflare Tunnel 示例     |
-| tools/paint.py  | 可选的插画生成脚本，重新生成需安装 Pillow   |
+| 目录            | 职责                                          |
+| --------------- | --------------------------------------------- |
+| apps/web        | React、Vite、Motion、聊天记录和浏览器工具     |
+| apps/api        | NestJS、聊天接口、热榜读取和 DOCX 转换        |
+| apps/collector  | Python 定时采集、去重、按上游顺序选取前 10 条 |
+| packages/shared | 前后端共用 TypeScript 类型                    |
+| deploy          | Linux systemd 和 Cloudflare Tunnel 示例       |
+| tools/paint.py  | 可选的插画生成脚本，重新生成需安装 Pillow     |
 
 ## 配置
 
@@ -28,22 +28,29 @@ pnpm dev
 
 - **聊天** 默认提供本地关键词查询。配置 `CHAT_URL`（完整的 Chat Completions 兼容 HTTPS 接口地址）、`CHAT_MODEL` 和 `CHAT_KEY` 后可在助手菜单选择 AI。最近 12 条消息会发往该服务。每条最多 4000 字符，浏览器本地保存最近 30 个会话，可逐条删除。
 - **Word** 支持 5 MB 以内的 .docx。Nest 在内存中提取正文、段落和常用标题样式，输出 Markdown 或 TXT。图片、分页和复杂样式不会保留。字数统计、JSON 格式化和时间戳转换在浏览器内执行。
-- **热评** 暂无内置平台授权接口。分别设置 `TOUTIAO_FEED_URL`、`JIN10_FEED_URL`、`WEIBO_FEED_URL`、`ZHIHU_FEED_URL` 指向有权使用的当日评论源，可选配置对应的 `*_FEED_TOKEN` 进行 Bearer 认证。平台原始响应结构不同的，在 Python 的 fetch 与 publish 之间增加映射。
+- **热榜** 默认直连今日头条热榜和金十文章日榜，通过 NewsNow 读取微博热搜和知乎热榜。保留各自的榜单顺序，热度仅在上游提供时显示。头条使用采集时间，金十和 NewsNow 使用上游更新时间，均按北京时间展示。
 
-各源按 HTTPS GET 返回 JSON 数组，由上游限定日期范围。每个对象的 `likes` 是非负整数，`url` 可选。
+可按平台设置 `TOUTIAO_FEED_URL`、`JIN10_FEED_URL`、`WEIBO_FEED_URL`、`ZHIHU_FEED_URL` 覆盖默认源，可选配置对应的 `*_FEED_TOKEN` 进行 Bearer 认证。自定义源按 HTTPS GET 返回已排序的 JSON 数组，`heat` 和 `url` 可选。
 
 ```json
 [
   {
     "title": "话题标题",
-    "comment": "评论正文",
-    "likes": 123,
+    "heat": "123 万热度",
     "url": "https://example.com/post/1"
   }
 ]
 ```
 
-运行 `pnpm collect` 单次采集。每个平台独立写入 `data/<平台>.json`。失败或无有效评论时保留上次成功快照，点击榜单标题可看更新时间。没有可用快照的平台显示标注过的示例。页面刷新按钮重新读取快照。
+开发环境启动时采集一次，之后每 15 分钟采集。运行 `pnpm collect` 可立即采集。每个平台独立写入 `data/<平台>.json`。失败时保留上次成功快照，没有可用快照时显示暂无数据。页面刷新按钮重新读取快照。
+
+### 历史查询与原文跳转
+
+点击热点标题会在新标签页打开原文或话题。若来源未提供 HTTPS 链接，则按标题搜索，金十采用 Bing 限定站点搜索。右侧对话图标打开热点详情。
+
+每天成功采集后，采集器同时更新最新榜单和 `data/history/YYYY-MM-DD/<平台>.json`。日期按北京时间计算，同一天保留最后一次成功的结果。历史查询从启用归档后首次成功采集的日期开始，不补录示例数据。
+
+首页「历史查询」支持选择日期、前后翻天和选择已归档日期。`GET /api/home?date=YYYY-MM-DD` 返回指定日期的榜单，缺失平台的条目为空。省略日期或选择今天会返回最新榜单。
 
 ## 验证
 
@@ -53,7 +60,7 @@ pnpm test
 pnpm test:ui
 ```
 
-UI 测试使用本机 Chrome，默认针对四个平台各 10 条的初始示例数据。
+UI 测试使用本机 Chrome，需要四个平台各 10 条的采集结果。
 
 ## 已有 Linux 服务器与 Cloudflare
 
@@ -68,7 +75,7 @@ sudo systemctl start glowworm-collector.service
 curl -f http://127.0.0.1:3000/api/home
 ```
 
-定时器按北京时间每天 08:00 运行。用 `journalctl -u glowworm-collector.service` 查看结果。
+生产环境由定时器每 15 分钟运行一次。用 `journalctl -u glowworm-collector.service` 查看结果。
 
 在服务器运行 cloudflared，把 Cloudflare Tunnel 的公开主机名设为自己的域名，服务地址填 `http://127.0.0.1:3000`。使用本地管理的隧道时，参见 [配置示例](deploy/tunnel.example.yml)，替换 UUID、凭据路径和域名，并为主机名关联该隧道的 DNS 记录。隧道凭据放在仓库外。无需公开开发端口。避免对 `/api/*` 设置整站缓存。
 

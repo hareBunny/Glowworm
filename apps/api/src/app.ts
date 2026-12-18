@@ -3,8 +3,10 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Module,
   Post,
+  Query,
   ServiceUnavailableException,
   UploadedFile,
   UseInterceptors,
@@ -12,12 +14,12 @@ import {
 import { APP_GUARD } from "@nestjs/core";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { FileInterceptor } from "@nestjs/platform-express";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
 import type { Platform, Boards, Message } from "@glow/shared";
-import { example } from "./sample";
 import { convert } from "./convert";
+import {officeFile} from "./office"
 
 const sources = {
   toutiao: "今日头条",
@@ -27,31 +29,52 @@ const sources = {
 };
 const ids = Object.keys(sources) as Platform[];
 const board = z.object({
-  sample: z.literal(false),
+  provider: z.enum(["NewsNow", "toutiao", "jin10", "custom"]),
   updatedAt: z.iso.datetime({ offset: true }),
   items: z
     .array(
       z.object({
         title: z.string().max(300),
-        comment: z.string().max(2000),
-        likes: z.number().int().nonnegative(),
+        heat: z.string().max(60).optional(),
         url: z.url({ protocol: /^https$/ }).optional(),
       }),
     )
     .min(1)
     .max(10),
 });
-async function boards(): Promise<Boards> {
+const beijing = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+const dataRoot = () =>
+  process.env.GLOW_DATA_DIR || resolve(__dirname, "../../../data");
+async function historyDates(today: string) {
+  const entries = await readdir(resolve(dataRoot(), "history"), {
+    withFileTypes: true,
+  }).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  return entries
+    .filter(
+      (e) =>
+        e.isDirectory() &&
+        e.name < today &&
+        z.iso.date().safeParse(e.name).success,
+    )
+    .map((e) => e.name)
+    .sort()
+    .reverse();
+}
+async function boards(date?: string): Promise<Boards> {
+  const root = date ? resolve(dataRoot(), "history", date) : dataRoot();
   const entries = await Promise.all(
     ids.map(async (id) => {
       try {
-        const raw = await readFile(
-          resolve(__dirname, "../../../data", id + ".json"),
-          "utf8",
-        );
-        return [id, board.parse(JSON.parse(raw))];
+        const raw = await readFile(resolve(root, id + ".json"), "utf8");
+        const snapshot = board.parse(JSON.parse(raw));
+        if (date && beijing.format(new Date(snapshot.updatedAt)) !== date)
+          throw Error("Mismatched archive date");
+        return [id, snapshot];
       } catch {
-        return [id, example(id)];
+        return [id, { items: [], provider: null, updatedAt: null }];
       }
     }),
   );
@@ -73,15 +96,15 @@ const aiAvailable = () =>
   !!(process.env.CHAT_URL && process.env.CHAT_MODEL && process.env.CHAT_KEY);
 
 async function localReply(query: string) {
-  if (!query.includes("热评") && /word|文档/i.test(query))
-    return "在工具栏打开「Word 转换」，选择 .docx 后可以下载纯文本或 Markdown。标题样式会转换成对应级别的 Markdown 标题。";
+  if (!/热评|热搜|热榜|热点/.test(query) && /word|文档/i.test(query))
+    return "在工具栏打开「Word 转换」，选择 .docx 可转为 PDF、纯文本或 Markdown，选择文字版 PDF 可转为可编辑的 Word 文档。";
   const feed = await boards();
   const selected = ids.filter(
     (id) =>
       query.includes(sources[id].slice(0, 2)) ||
       (query.includes("头条") && id === "toutiao"),
   );
-  if (selected.length || /热评|热点|热榜/.test(query)) {
+  if (selected.length || /热评|热点|热榜|热搜/.test(query)) {
     for (const id of selected) {
       const match = feed[id].items.findIndex((row) =>
         query.includes(row.title),
@@ -90,14 +113,11 @@ async function localReply(query: string) {
         const row = feed[id].items[match];
         return (
           sources[id] +
-          (feed[id].sample ? "（示例）" : "") +
           "第 " +
           (match + 1) +
-          " 名，收到 " +
-          row.likes +
-          " 个赞。\n“" +
-          row.comment +
-          "”\n\n本地模式仅提供榜单查询。"
+          " 名 · " +
+          row.title +
+          (row.heat ? "\n" + row.heat : "")
         );
       }
     }
@@ -106,17 +126,19 @@ async function localReply(query: string) {
         const b = feed[id];
         return (
           sources[id] +
-          (b.sample ? "（示例）" : "") +
+          (b.items.length ? "" : " 暂无数据") +
           "\n" +
           b.items
             .slice(0, selected.length === 1 ? 3 : 1)
-            .map((v) => v.title + "\n“" + v.comment + "”")
+            .map(
+              (v, i) => i + 1 + ". " + v.title + (v.heat ? " · " + v.heat : ""),
+            )
             .join("\n\n")
         );
       })
       .join("\n\n");
   }
-  return "你好，我是小萤。当前是本地模式，可以查询本站的热评和 Word 工具。试试问我「微博热评」或「怎么转换 Word」。";
+  return "你好，我是小萤。当前是本地模式，试试问我「微博热搜」或「怎么转换 Word」。";
 }
 
 async function aiReply(messages: Message[]) {
@@ -151,8 +173,18 @@ async function aiReply(messages: Message[]) {
 @Controller("api")
 class ApiController {
   @Get("home")
-  async home() {
-    return { boards: await boards(), aiAvailable: aiAvailable() };
+  async home(@Query("date") date?: string) {
+    const today = beijing.format(new Date());
+    if (
+      date !== undefined &&
+      (!z.iso.date().safeParse(date).success || date > today)
+    )
+      throw new BadRequestException("请选择有效日期，不能晚于今天");
+    const [feed, dates] = await Promise.all([
+      boards(date === today ? undefined : date),
+      historyDates(today),
+    ]);
+    return { boards: feed, aiAvailable: aiAvailable(), today, dates };
   }
 
   @Post("chat")
@@ -171,6 +203,7 @@ class ApiController {
   }
 
   @Post("tools/word")
+  @Header("Cache-Control","no-store")
   @UseInterceptors(
     FileInterceptor("file", {
       limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 1 },
@@ -180,6 +213,7 @@ class ApiController {
     @UploadedFile() file: Express.Multer.File,
     @Body("format") format: string,
   ) {
+    if(format==="pdf"||format==="docx")return officeFile(file,format)
     if (
       !file?.originalname.toLowerCase().endsWith(".docx") ||
       !["txt", "md"].includes(format)

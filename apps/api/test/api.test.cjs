@@ -4,6 +4,9 @@ const { buffer } = require("node:stream/consumers");
 const { ZipFile } = require("yazl");
 const { NestFactory } = require("@nestjs/core");
 const { AppModule } = require("../dist/app");
+const { mkdtemp, mkdir, writeFile, rm } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
 
 let app, url;
 before(async () => {
@@ -12,6 +15,48 @@ before(async () => {
   url = await app.getUrl();
 });
 after(() => app.close());
+
+test("history isolates dates and rejects invalid queries", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "glow-test-"));
+  const previous = process.env.GLOW_DATA_DIR;
+  process.env.GLOW_DATA_DIR = root;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.GLOW_DATA_DIR;
+    else process.env.GLOW_DATA_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const dir = join(root, "history", "2020-01-02");
+  await mkdir(dir, { recursive: true });
+  const item = {
+    title: "测试",
+    heat: "10 热度",
+    url: "https://example.com/post",
+  };
+  await writeFile(
+    join(dir, "weibo.json"),
+    JSON.stringify({
+      provider: "NewsNow",
+      updatedAt: "2020-01-01T16:00:00+00:00",
+      items: [item],
+    }),
+  );
+  const get = (day) => fetch(url + "/api/home?date=" + day);
+  const data = await (await get("2020-01-02")).json();
+  assert.deepEqual(data.dates, ["2020-01-02"]);
+  assert.deepEqual(data.boards.weibo.items, [item]);
+  assert.deepEqual(data.boards.zhihu.items, []);
+  assert.deepEqual(
+    (await (await get("2020-01-01")).json()).boards.weibo.items,
+    [],
+  );
+  for (const invalid of [
+    "2020-02-30",
+    "9999-01-01",
+    "..",
+    "2020-01-02&date=foo",
+  ])
+    assert.equal((await get(invalid)).status, 400);
+});
 
 async function upload(data, format) {
   const body = new FormData();
@@ -51,7 +96,7 @@ test("local chat uses homepage snapshot and validates inputs", async () => {
     });
   assert.equal((await chat([])).status, 400);
   const { content } = await (
-    await chat([{ role: "user", content: "微博热评" }])
+    await chat([{ role: "user", content: "微博热搜" }])
   ).json();
-  assert.ok(content.includes(boards.weibo.items[0].comment));
+  assert.ok(content.includes(boards.weibo.items[0]?.title ?? "暂无数据"));
 });

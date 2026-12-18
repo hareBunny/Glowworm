@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   CalendarDays,
   ChevronDown,
+  ChevronLeft,
   Flame,
   History,
   Moon,
@@ -15,13 +16,13 @@ import {
   RefreshCw,
   Sparkles,
   Trash2,
-  ThumbsUp,
   ChevronRight,
   MessageCircle,
 } from "lucide-react";
 import type {
   Boards,
-  CommentItem,
+  Topic,
+  Board,
   Platform,
   Message,
   ChatMode,
@@ -37,6 +38,44 @@ const sources = {
   zhihu: "知乎",
 };
 const ids = Object.keys(sources) as Platform[];
+function sourceNote(board: Board, today: string) {
+  if (!board.updatedAt) return "";
+  const time = new Date(board.updatedAt);
+  const label =
+    board.provider === "NewsNow"
+      ? "NewsNow"
+      : board.provider === "custom"
+        ? "自定义源"
+        : "平台直连";
+  return (
+    label +
+    " · " +
+    (beijing.format(time) === today ? "" : beijing.format(time) + " ") +
+    time.toLocaleTimeString("zh-CN", {
+      timeZone: "Asia/Shanghai",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+  );
+}
+function destination(id: Platform, item: Topic) {
+  const q = encodeURIComponent(item.title);
+  return (
+    item.url ||
+    {
+      toutiao: "https://so.toutiao.com/search?keyword=" + q,
+      weibo: "https://s.weibo.com/weibo?q=" + q,
+      zhihu: "https://www.zhihu.com/search?type=content&q=" + q,
+      jin10: "https://www.bing.com/search?q=site%3Ajin10.com%20" + q,
+    }[id]
+  );
+}
+const beijing = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+function shiftDay(day: string, offset: number) {
+  const d = new Date(day + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+}
 type Thread = { id: number; messages: Message[]; mode: ChatMode };
 type Panel = number | "history" | "mode" | { id: Platform; index?: number };
 function saved(): Thread[] {
@@ -66,25 +105,55 @@ function App() {
   const box = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const attachment = useRef<HTMLInputElement>(null);
-  const [date, tick] = useState(new Date());
-  async function refresh() {
-    refreshing(true);
-    try {
-      const data = await request("home");
-      setBoards(data.boards);
-      enable(data.aiAvailable);
-      offline(false);
-    } catch {
-      offline(true);
-    } finally {
-      refreshing(false);
-    }
-  }
+  const [today, setToday] = useState(() => beijing.format(new Date()));
+  const [dates, setDates] = useState<string[]>([]);
+  const [selected, choose] = useState("");
+  const [archive, showArchive] = useState(false);
+  const [revision, reload] = useState(0);
+  const day = selected || today;
   useEffect(() => {
+    let current = true;
+    async function refresh() {
+      refreshing(true);
+      offline(false);
+      try {
+        const data = await request(
+          selected ? "home?date=" + encodeURIComponent(selected) : "home",
+        );
+        if (!current) return;
+        setToday(data.today);
+        setDates(data.dates);
+        setBoards(data.boards);
+        enable(data.aiAvailable);
+        offline(false);
+      } catch {
+        if (current) offline(true);
+      } finally {
+        if (current) refreshing(false);
+      }
+    }
     refresh();
-    const timer = setInterval(() => tick(new Date()), 60000);
-    return () => clearInterval(timer);
-  }, []);
+    return () => {
+      current = false;
+    };
+  }, [selected, revision]);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (
+        beijing.format(new Date()) !== today ||
+        (!selected && !document.hidden && !panel)
+      )
+        reload((n) => n + 1);
+    }, 60000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [selected, today, panel]);
+  function selectDay(value: string) {
+    if (!value || value > today || value === day) return;
+    setBoards(undefined);
+    choose(value === today ? "" : value);
+  }
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     localStorage.theme = dark ? "dark" : "light";
@@ -152,27 +221,42 @@ function App() {
     detail && detail.index !== undefined
       ? boards?.[detail.id].items[detail.index]
       : undefined;
-  function discuss(id: Platform, item: CommentItem) {
+  function discuss(id: Platform, item: Topic) {
     if (pending) return;
     edit(
       sources[id] +
-        "热评「" +
+        "热点「" +
         item.title +
-        "」：" +
-        item.comment +
+        "」" +
+        (item.heat ?? "") +
         "\n你怎么看？",
     );
     focus();
   }
   function rows(id: Platform) {
     return boards?.[id].items.map((v, i) => (
-      <button key={i} className="row" onClick={() => open({ id, index: i })}>
-        <b>{i + 1}</b>
-        <span>
-          <strong>{v.title}</strong>
-          <small>{v.comment}</small>
-        </span>
-      </button>
+      <div key={i} className="row">
+        <a
+          href={destination(id, v)}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={v.url ? "查看原文" : "搜索相关话题"}
+        >
+          <b>{i + 1}</b>
+          <span>
+            <strong>{v.title}</strong>
+            {v.heat && <small>{v.heat}</small>}
+          </span>
+        </a>
+        <button
+          className="more"
+          title="查看热点详情"
+          aria-label={"查看热点详情：" + v.title}
+          onClick={() => open({ id, index: i })}
+        >
+          <MessageCircle />
+        </button>
+      </div>
     ));
   }
   const shortcuts = tools.map(({ title, Icon, color }, i) => (
@@ -194,7 +278,7 @@ function App() {
               首页
             </a>
             <button onClick={() => open(4)}>工具箱</button>
-            <a href="#hot">热评榜</a>
+            <a href="#hot">热搜榜</a>
           </nav>
           <div className="actions">
             <button onClick={() => open("history")} aria-label="聊天记录">
@@ -329,39 +413,94 @@ function App() {
         <div className="sectionTitle">
           <h2>
             <Flame />
-            今日热评
+            {selected ? "历史热榜" : "今日热榜"}
           </h2>
-          {boards && ids.some((id) => boards[id].sample) && (
-            <small>
-              {ids.every((id) => boards[id].sample) ? "示例数据" : "部分示例"}
-            </small>
-          )}
-          <span>
+          <small>北京时间</small>
+          <button
+            className="archiveToggle"
+            aria-expanded={archive}
+            onClick={() => {
+              showArchive(!archive);
+              if (archive) selectDay(today);
+            }}
+          >
             <CalendarDays />
-            {date.toLocaleDateString("zh-CN", {
-              month: "long",
-              day: "numeric",
-              weekday: "long",
-            })}
-          </span>
-          <button aria-label="刷新" disabled={busy} onClick={refresh}>
+            {archive ? "返回今日" : "历史查询"}
+          </button>
+          <button
+            aria-label="刷新"
+            disabled={busy}
+            onClick={() => reload((n) => n + 1)}
+          >
             <RefreshCw className={busy ? "spin" : ""} />
             刷新
           </button>
         </div>
-        {failed && <p role="alert">暂时无法更新热评，请稍后刷新。</p>}
-        <div className="boards">
-          {ids.map((id, i) => (
-            <article key={id}>
-              <button className="boardHead" onClick={() => open({ id })}>
-                <i className={id}>{["头条", "金", "◉", "知"][i]}</i>
-                {sources[id]}
-                <ChevronRight />
-              </button>
-              {boards ? rows(id) : <p>{busy ? "加载中…" : "暂无数据"}</p>}
-            </article>
-          ))}
-        </div>
+        {archive && (
+          <div className="dateBar">
+            <button title="前一天" onClick={() => selectDay(shiftDay(day, -1))}>
+              <ChevronLeft />
+            </button>
+            <input
+              type="date"
+              aria-label="热榜日期"
+              max={today}
+              value={day}
+              onChange={(e) => selectDay(e.target.value)}
+            />
+            <button
+              title="后一天"
+              disabled={!selected}
+              onClick={() => selectDay(shiftDay(day, 1))}
+            >
+              <ChevronRight />
+            </button>
+            {dates.length > 0 && (
+              <select
+                aria-label="已归档日期"
+                value={dates.includes(day) ? day : ""}
+                onChange={(e) => selectDay(e.target.value)}
+              >
+                <option disabled value="">
+                  已归档日期
+                </option>
+                {dates.map((d) => (
+                  <option key={d}>{d}</option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+        {failed && <p role="alert">暂时无法更新热榜，请稍后刷新。</p>}
+        {selected && boards && ids.every((id) => !boards[id].items.length) ? (
+          <p className="empty" role="status">
+            {day} 暂无热榜记录
+          </p>
+        ) : (
+          <div className="boards">
+            {ids.map((id, i) => (
+              <article key={id}>
+                <button
+                  className="boardHead"
+                  disabled={!boards?.[id].items.length}
+                  onClick={() => open({ id })}
+                >
+                  <i className={id}>{["头条", "金", "◉", "知"][i]}</i>
+                  <span>
+                    {["头条热榜", "金十文章日榜", "微博热搜", "知乎热榜"][i]}
+                    {boards && <small>{sourceNote(boards[id], today)}</small>}
+                  </span>
+                  <ChevronRight />
+                </button>
+                {boards?.[id].items.length ? (
+                  rows(id)
+                ) : (
+                  <p>{busy ? "加载中…" : "暂无数据"}</p>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
       </main>
       {typeof panel === "number" && (
         <Modal title={tools[panel].title} close={close}>
@@ -404,7 +543,7 @@ function App() {
             >
               <Sparkles />
               {mode === "local"
-                ? "小萤 · 本地热评与工具"
+                ? "小萤 · 本地热榜与工具"
                 : ai
                   ? "小萤 · AI 对话"
                   : "AI 对话 · 未配置模型"}
@@ -413,20 +552,12 @@ function App() {
         </Modal>
       )}
       {detail && boards && (
-        <Modal title={sources[detail.id] + "热评"} close={close}>
-          <small>
-            {boards[detail.id].sample
-              ? "示例数据"
-              : new Date(boards[detail.id].updatedAt!).toLocaleString()}
-          </small>
+        <Modal title={sources[detail.id] + "热点"} close={close}>
+          <small>{sourceNote(boards[detail.id], today)} 北京时间</small>
           {entry ? (
             <>
               <h3>{entry.title}</h3>
-              <p>{entry.comment}</p>
-              <span>
-                <ThumbsUp />
-                {entry.likes.toLocaleString()}
-              </span>
+              {entry.heat && <p>{entry.heat}</p>}
               {entry.url && (
                 <a href={entry.url} target="_blank" rel="noreferrer">
                   查看原文
